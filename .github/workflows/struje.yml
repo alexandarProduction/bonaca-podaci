@@ -1,0 +1,67 @@
+name: Struje
+
+on:
+  schedule: # model se obično pojavi između 8 i 10:30 UTC, ponekad tek uveče; obrađuje se samo jednom dnevno
+    - cron: '17 9 * * *'
+    - cron: '17 11 * * *'
+    - cron: '17 14 * * *'
+    - cron: '17 20 * * *'
+  push:
+    branches: [main]
+    paths: [struje.py, test_struje.py, requirements.txt, .github/workflows/struje.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: struje
+
+jobs:
+  struje:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Pripremi
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q -r requirements.txt
+          # raspakovan fajl sa strujom može imati 8 GB; ako je tijesno, skloni alate koji nam ne trebaju
+          if [ "$(df --output=avail -BG . | tail -1 | tr -dc 0-9)" -lt 25 ]; then sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc; fi
+          df -h .
+
+      - name: Testovi
+        if: github.event_name == 'push'
+        run: .venv/bin/python -m unittest
+
+      - name: Obradi prognozu
+        run: |
+          set -o pipefail
+          mkdir -p zapis
+          # poslije izmjene skripte obradi ponovo, a po rasporedu samo ako je stigla novija prognoza
+          ima=''
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            ima=$(curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/podaci/stanje.json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["pokretanje"])' || true)
+          fi
+          .venv/bin/python -u struje.py --izlaz izlaz --vec-imam "$ima" 2>&1 | tee zapis/zapisnik.txt
+
+      - name: Objavi podatke
+        if: hashFiles('izlaz/struje.json') != ''
+        run: ./objavi.sh izlaz podaci "Struje, $(python3 -c 'import json; print(json.load(open("izlaz/stanje.json"))["pokretanje"])')"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Sačuvaj zapisnik
+        if: always() && hashFiles('zapis/zapisnik.txt') != ''
+        run: ./objavi.sh zapis zapisnik "Zapisnik, $(date -u '+%Y-%m-%d %H:%M')"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Ostani uključen
+        # GitHub gasi raspored u javnom repozitorijumu poslije 60 dana bez aktivnosti
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/struje.yml/enable" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
