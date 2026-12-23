@@ -7,7 +7,7 @@ Jednom dnevno uzima prognozu struje i temperature mora iz modela **Adriac**, izd
 | Izvor | [Arpae Emilia-Romagna, model Adriac](https://dati.arpae.it/explore/assets/mare-costa-previsioni-mare/), mreža od 1 km, 72 sata unaprijed |
 | Licenca podataka | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.it) |
 | Šta je promijenjeno | samo površina, svaka 3 sata, prosjek na mreži od 0,03° (oko 2,4 × 3,3 km), brzina u km/h |
-| Gotovi podaci | grana [`podaci`](../../tree/podaci): `struje.json`, `stanje.json` i `slika.png` za brzu provjeru |
+| Gotovi podaci | grana [`podaci`](../../tree/podaci): `struje.json`, `stanje.json`, `dubina.json` (dubina mora u modelu) i `slika.png` za brzu provjeru |
 | Posljednji zapisnik | grana [`zapisnik`](../../tree/zapisnik) |
 
 Prognoza modela nije mjerenje i nije za navigaciju.

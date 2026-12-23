@@ -34,10 +34,32 @@ def kopno(lon, lat):
 
 
 def napravi(put: Path, vrsta: str, ugao: float = 0.0, sati: int = 73, **o) -> tuple[Path, Path]:
-    """vrsta: roms (razmaknuta mreža), pravilna (lon/lat)."""
+    """vrsta: adriac (kakav je pravi fajl), roms (razmaknuta mreža), pravilna (lon/lat)."""
     fc, ft = put / f"cur_{vrsta}.nc", put / f"temp_{vrsta}.nc"
     N, KOR = 4, 3   # slojeva po dubini; radi brzine su upisani samo sati djeljivi sa 3
     h = np.arange(o.get("od", 0), sati, KOR)
+    if vrsta == "adriac":   # zaglavlje pravog fajla od 22. 12. 2026: sati od 1 do 72, sve u istim čvorovima
+        x, y = np.meshgrid(np.arange(250) * 0.03 - 3.75, np.arange(420) * 0.02 - 4.2)
+        lon, lat = 16 + (x * 0.7 - y * 0.72) / np.cos(R(43)), 43 + x * 0.72 + y * 0.7
+        for f, imena in ((fc, ("u_eastward", "v_northward")), (ft, ("temp",))):
+            with netCDF4.Dataset(f, "w", format="NETCDF3_CLASSIC") as q:
+                for a, b in (("s_rho", N), ("eta_rho", 420), ("xi_rho", 250), ("ocean_time", 24)):
+                    q.createDimension(a, b)
+                q.createVariable("Cs_r", "f8", ("s_rho",))[:] = -((1 - (np.arange(N) + 0.5) / N) ** 2)
+                q.createVariable("s_rho", "f8", ("s_rho",))[:] = (np.arange(N) + 0.5) / N - 1
+                q.createVariable("h", "f8", ("eta_rho", "xi_rho"))[:] = 20 + 100 * np.abs(lon - 12)
+                q.createVariable("lat_rho", "f8", ("eta_rho", "xi_rho"))[:] = lat
+                q.createVariable("lon_rho", "f8", ("eta_rho", "xi_rho"))[:] = lon
+                t = q.createVariable("ocean_time", "f8", ("ocean_time",)); t.units = "seconds since 1968-05-23 00:00:00"; t.calendar = "gregorian_proleptic"
+                sati_ = np.arange(3, 73, 3); t[:] = (POC - dt.datetime(1968, 5, 23)).total_seconds() + sati_ * 3600.0
+                q.createVariable("zeta", "f4", ("ocean_time", "eta_rho", "xi_rho"), fill_value=1e37)[:] = 0
+                for i, k in enumerate(imena):
+                    X = q.createVariable(k, "f4", ("ocean_time", "s_rho", "eta_rho", "xi_rho"), fill_value=1e37)
+                    for j, hh in enumerate(sati_):
+                        a = np.ma.masked_where(kopno(lon, lat), tok(lon, lat, hh)[i if k != "temp" else 2])
+                        for z in range(N):
+                            X[j, z] = a * (1 if z == N - 1 else -0.5 if k != "temp" else 0.5)
+        return fc, ft
     if vrsta == "roms":
         d, c, s = 0.02, np.cos(R(ugao)), np.sin(R(ugao))
         n = 480
@@ -110,6 +132,7 @@ class Obrada(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as z:
             A, B = napravi(Path(d), vrsta, **o)
             kod = struje.main(["--fajlovi", str(A), str(B), "--izlaz", d + "/izlaz"])
+            self.dubina = json.loads((Path(d) / "izlaz/dubina.json").read_text()) if (Path(d) / "izlaz/dubina.json").exists() else None
             return kod, z.getvalue(), procitaj(Path(d) / "izlaz/struje.json") if kod == 0 else None
 
     def poredi(self, r, koraka=25):
@@ -127,6 +150,14 @@ class Obrada(unittest.TestCase):
             e, n, m = tok(lon, lat, h)
             for k, pravo, dozvoljeno in (("cu", e * 3.6, 0.035), ("cv", n * 3.6, 0.035), ("m", m, 0.09)):
                 self.assertLess(np.abs(P[k][i] - pravo)[unutra].max(), dozvoljeno, f"{k}, korak {i}\n{ispis}")
+
+    def test_kao_pravi_fajl(self):
+        r = self.uradi("adriac")
+        self.poredi(r, koraka=24)
+        x, _, idx = r[2]
+        self.assertEqual(self.dubina["more"], x["more"])
+        h = 10 * np.expm1(np.frombuffer(base64.b64decode(self.dubina["h"]), np.uint8) / 50)
+        self.assertLess(np.abs(h / (20 + 100 * np.abs(x["lon0"] + (idx % x["nx"]) * x["d"] - 12)) - 1).max(), 0.12)
 
     def test_roms_okrenuta_mreza(self):
         self.poredi(self.uradi("roms", ugao=-38, angle=True))

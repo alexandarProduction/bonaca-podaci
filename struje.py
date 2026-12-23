@@ -277,7 +277,11 @@ def citaj_struju(ds: netCDF4.Dataset) -> dict:
     for q in niz:
         u, v = st.uzmi(ima[q])
         P["cu"].append(prenos(u) * 3.6); P["cv"].append(prenos(v) * 3.6)
-    return {"t": niz, "cu": np.array(P["cu"]), "cv": np.array(P["cv"])}
+    P = {"t": niz, "cu": np.array(P["cu"]), "cv": np.array(P["cv"])}
+    h = ds.variables.get("h")   # dubina mora u modelu, ako je ima; služi samo za sjenčenje karte
+    if h is not None and h.ndim == 2 and h.shape == st.lon.shape:
+        P["h"] = prenos(np.ma.filled(h[:].astype(np.float32), np.nan))
+    return P
 
 
 def dodaj_temperaturu(P: dict, ds: netCDF4.Dataset) -> None:
@@ -332,20 +336,31 @@ def provjeri(P: dict) -> tuple[np.ndarray, dict]:
 
 # ---------- zapis ----------
 
-def zapis(P: dict, more: np.ndarray, dan: str, sada: int) -> dict:
-    """Jedan bajt po vrijednosti, samo čvorovi mora, redovi od juga ka sjeveru. Vidi „gusta mreža” u src/karta/polje.ts."""
-    r = more.ravel()
-    promjena = np.flatnonzero(np.diff(np.concatenate([[False], r, [False]]).astype(np.int8)))
+def pojasevi(more: np.ndarray) -> list[int]:
+    """Čvorovi mora kao niz „preskoči, uzmi, preskoči, uzmi…”."""
+    promjena = np.flatnonzero(np.diff(np.concatenate([[False], more.ravel(), [False]]).astype(np.int8)))
     niz, q = [], 0
     for a, b in promjena.reshape(-1, 2):
         niz += [int(a - q), int(b - a)]; q = b
+    return niz
+
+
+def zapis_dubine(P: dict, more: np.ndarray) -> dict:
+    """Dubina h u metrima je 10 * (exp(bajt / 50) - 1), 255 je bez podatka."""
+    h = P["h"][more]
+    B = np.where(np.isnan(h), 255, np.clip(np.rint(50 * np.log1p(np.nan_to_num(np.maximum(h, 0)) / 10)), 0, 254)).astype(np.uint8)
+    return {"izvor": "adriac", "lon0": LON0, "lat0": LAT0, "d": D, "nx": NX, "ny": NY, "more": pojasevi(more), "h": base64.b64encode(B.tobytes()).decode()}
+
+
+def zapis(P: dict, more: np.ndarray, dan: str, sada: int) -> dict:
+    """Jedan bajt po vrijednosti, samo čvorovi mora, redovi od juga ka sjeveru. Vidi „gusta mreža” u src/karta/polje.ts."""
     p = {}
     for k, (kk, o) in ZAPIS.items():
         B = np.clip(np.rint((P[k][:, more] - o) / kk), 0, 254).astype(np.int16)
         prvi = np.diff(B[:1], axis=1, prepend=0)
         p[k] = base64.b64encode(np.concatenate([prvi, np.diff(B, axis=0)]).astype(np.uint8).tobytes()).decode()
     return {"izvor": "adriac", "pokretanje": dan, "preuzeto": sada, "t0": P["t"][0], "korak": KORAK, "n": len(P["t"]),
-            "lon0": LON0, "lat0": LAT0, "d": D, "nx": NX, "ny": NY, "more": niz, "p": p}
+            "lon0": LON0, "lat0": LAT0, "d": D, "nx": NX, "ny": NY, "more": pojasevi(more), "p": p}
 
 
 def slika(P: dict, more: np.ndarray, kuda: Path) -> None:
@@ -383,6 +398,8 @@ def radi(x: argparse.Namespace, sada: dt.datetime) -> None:
     x.izlaz.mkdir(parents=True, exist_ok=True)
     (x.izlaz / "struje.json").write_text(json.dumps(zapis(P, more, dan, int(sada.timestamp())), separators=(",", ":")), encoding="utf-8")
     (x.izlaz / "stanje.json").write_text(json.dumps({"pokretanje": dan, "napravljeno": sada.strftime("%Y-%m-%dT%H:%M:%SZ"), **s}, ensure_ascii=False, indent=1), encoding="utf-8")
+    if "h" in P:
+        (x.izlaz / "dubina.json").write_text(json.dumps(zapis_dubine(P, more), separators=(",", ":")), encoding="utf-8")
     slika(P, more, x.izlaz / "slika.png")
     javi(f"Gotovo: struje.json, {(x.izlaz / 'struje.json').stat().st_size / 1e6:.2f} MB")
 
