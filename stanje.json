@@ -1,0 +1,18 @@
+{
+ "pokretanje": "2027-01-01",
+ "napravljeno": "2027-01-01T09:56:33Z",
+ "koraka": 24,
+ "od": "2027-01-01 03:00 UTC",
+ "cvorova": 16419,
+ "brzina_prosjek_kmh": 0.71,
+ "brzina_99_kmh": 2.17,
+ "brzina_max_kmh": 4.82,
+ "temperatura_1_99": [
+  10.9,
+  16.7
+ ],
+ "uz_italiju_kmh": [
+  0.35,
+  -0.3
+ ]
+}
